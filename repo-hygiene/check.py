@@ -36,8 +36,11 @@ def trunk_owned(path):
     # stay with release automation.
     if path == "docs/llms.txt":
         return False
+    # samples/dist/ is author-maintained. Additions under samples/ stay gated
+    # by each repository's .github/hygiene.json policy and product-sample
+    # rules, and samples/dist/CHANGELOG.md stays protected by the CHANGELOG.md rule.
     return (bool(re.fullmatch(r"llms[^/]*\.txt", name)) or name == "CHANGELOG.md"
-            or path.startswith(("samples/dist/", "api-report/"))
+            or path.startswith("api-report/")
             or path == "docs/bundle-sizes.md")
 
 

@@ -180,7 +180,7 @@ class GitDiffTests(unittest.TestCase):
                               capture_output=True, text=True)
 
     def test_owned_file_changes_and_deletions_are_rejected(self):
-        paths = ["llms.txt", "docs/llms-full.txt", "CHANGELOG.md", "samples/dist/app.js",
+        paths = ["llms.txt", "docs/llms-full.txt", "CHANGELOG.md",
                  "docs/bundle-sizes.md", "api-report/client.api.md"]
         for path in paths:
             self.write(path, "original\n")
@@ -195,6 +195,26 @@ class GitDiffTests(unittest.TestCase):
             (self.repo / path).unlink()
         self.commit()
         self.assertEqual(self.check().stdout.count("derived file is owned"), len(paths))
+
+    def test_samples_dist_changes_and_deletions_are_allowed(self):
+        self.write(RULES.POLICY_PATH, json.dumps({
+            "roots": [".github/", "README.md", "samples/"],
+            "gate_input_directories": {"samples/dist/": "Committed sample projections."},
+        }))
+        self.write("samples/dist/honua-site-samples.v3.json", "{}\n")
+        self.write("samples/dist/sample-ci-selection.v2.json", "{}\n")
+        self.write("samples/dist/CHANGELOG.md", "original\n")
+        self.base = self.commit()
+        self.write("samples/dist/honua-site-samples.v3.json", "{\"updated\": true}\n")
+        (self.repo / "samples/dist/sample-ci-selection.v2.json").unlink()
+        self.commit()
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.write("samples/dist/CHANGELOG.md", "modified\n")
+        self.commit()
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('"samples/dist/CHANGELOG.md": derived file is owned', result.stdout)
 
     def test_server_docs_index_stays_author_maintained(self):
         self.write("docs/llms.txt", "original\n")

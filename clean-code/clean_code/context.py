@@ -6,7 +6,7 @@ from functools import cached_property
 from .correspondence import FileFunctions, pair_functions
 from .git import FileChange, Repository, Revisions
 from .lexing import language_of, lex_files
-from .moves import LocatedFunction, Pairs, Texts, pair_moves
+from .moves import LocatedFunction, Pairs, Texts, pair_moves, renamed_in_place
 from .paths import GENERATED_OR_VENDORED, matches_any
 from .tokens import Function, Lexed
 
@@ -80,6 +80,7 @@ class CheckContext:
         head_texts, base_texts = _function_texts(self.lexed, self.head_texts), self._comparable_base_functions
         in_place = self._pairs_in_place(self.changes, {})
         settled = {head: base for head, base in in_place.items() if head.function.name == base.function.name}
+        settled |= renamed_in_place(in_place, head_texts, base_texts)
         candidates = _without(head_texts, settled.keys())
         moves = pair_moves(_renamed_in_place_first(candidates, in_place), _without(base_texts, settled.values()))
         disturbed = {located.path for pair in moves.items() for located in pair}

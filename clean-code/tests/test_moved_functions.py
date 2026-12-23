@@ -202,6 +202,19 @@ class MovedFunctions(unittest.TestCase):
                 "src/Handle.cs": csharp_class(moved.replace("Step7()", "StepSeven()"))}
         self.assertEqual(self.findings({"src/Worker.cs": csharp_class(KEEP, moved)}, head), [])
 
+    def test_a_function_renamed_in_place_keeps_its_baseline_from_a_copy_under_the_old_name(self):
+        handle = "    def handle(self, a, flag: bool):\n" + "".join(f"        step{n}()\n" for n in range(58))
+        for name, copied in {"identical": handle, "edited": handle.replace("step3()", "step_three()")}.items():
+            with self.subTest(name):
+                head = {"src/a.py": "class Renamed:\n" + handle, "src/b.py": "class Worker:\n" + copied}
+                found = self.findings({"src/a.py": "class Worker:\n" + handle}, head)
+                self.assertEqual({finding.location.path for finding in found}, {"src/b.py"})
+
+    def test_a_function_renamed_in_place_keeps_its_baseline_from_a_similar_one_elsewhere(self):
+        method = csharp_method("void Handle()", 60)
+        head = {"src/Worker.cs": csharp_class(KEEP, method.replace("Handle", "Process")), "src/Other.cs": csharp_class(csharp_method("void Handle()", 34))}
+        self.assertEqual(self.findings({"src/Worker.cs": csharp_class(KEEP, method)}, head), [])
+
     def test_a_short_function_with_a_common_name_continues_only_an_identical_one(self):
         dispose = "    protected virtual void Dispose(bool disposing)\n    {\n        if (disposing) { _stream.Dispose(); }\n    }\n"
         head = {"src/Reader.cs": None, "src/Socket.cs": csharp_class(calls("void Connect(int a)", "Register"), dispose.replace("_stream", "_socket"))}

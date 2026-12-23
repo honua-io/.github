@@ -14,6 +14,7 @@ from .lexing import Language, language_of
 from .tokens import Function
 
 MINIMUM_SHARED_PHRASES = 0.7
+MINIMUM_SHARED_PHRASES_OF_A_RENAME = 0.9
 MINIMUM_WORDS = 30
 MAXIMUM_COMPARISONS = 20_000
 UNIDENTIFYING_NAMES = frozenset({"<anonymous>", "constructor"})
@@ -35,6 +36,14 @@ class LocatedFunction:
 
 Pairs = dict[LocatedFunction, LocatedFunction]
 Texts = dict[LocatedFunction, str]
+
+
+def renamed_in_place(in_place: Pairs, head_texts: Texts, base_texts: Texts) -> Pairs:
+    """The pairs whose function stayed and only took a new name; a name another base function had is a move instead."""
+    base_names = {base.function.name for base in base_texts}
+    return {head: base for head, base in in_place.items()
+            if head.function.name not in base_names and head in head_texts and base in base_texts
+            and _shared(_phrases(head_texts[head]), _phrases(base_texts[base])) >= MINIMUM_SHARED_PHRASES_OF_A_RENAME}
 
 
 def pair_moves(head_texts: Texts, base_texts: Texts) -> Pairs:
@@ -97,9 +106,15 @@ def _by_name(functions: list[LocatedFunction]) -> dict[tuple, list[LocatedFuncti
 
 def _phrases_of_each(texts: Texts) -> dict[LocatedFunction, Counter]:
     """Every run of three words of each function that an edited copy could be recognised by."""
-    words = {located: WORD.findall(text) for located, text in texts.items() if located.function.name not in UNIDENTIFYING_NAMES}
-    return {located: Counter(zip(found, found[1:], found[2:])) for located, found in words.items() if len(found) >= MINIMUM_WORDS}
+    return {located: _phrases(text) for located, text in texts.items()
+            if located.function.name not in UNIDENTIFYING_NAMES and len(WORD.findall(text)) >= MINIMUM_WORDS}
+
+
+def _phrases(text: str) -> Counter:
+    words = WORD.findall(text)
+    return Counter(zip(words, words[1:], words[2:]))
 
 
 def _shared(head_phrases: Counter, base_phrases: Counter) -> float:
-    return 2 * (head_phrases & base_phrases).total() / (head_phrases.total() + base_phrases.total())
+    total = head_phrases.total() + base_phrases.total()
+    return 2 * (head_phrases & base_phrases).total() / total if total else 0.0

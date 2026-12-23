@@ -13,9 +13,8 @@ from pathlib import Path
 from ..budgets import BUDGETS
 from ..catalog import RULES
 from ..context import CheckContext
-from ..correspondence import enclosing_function
+from ..correspondence import LocatedFunction, enclosing_function
 from ..findings import Finding, Location
-from ..git import FileChange
 from ..lexing import PYTHON, TYPESCRIPT, language_of
 from ..tokens import Function, Lexed
 
@@ -86,40 +85,42 @@ def _introduced_findings(context: CheckContext, tool: _Tool) -> list[Finding]:
     if not head_texts:
         return []
     base_texts = {path: context.base_texts[path] for path in paths if path in context.base_texts}
-    base_findings = _by_path(_run(tool, base_texts))
-    changes = {change.path: change for change in context.changes}
-    introduced = []
-    for path, findings in _by_path(_run(tool, head_texts)).items():
-        revisions = _FileRevisions(changes[path], context, base_findings.get(path, []))
-        introduced += [finding for finding in findings if not revisions.consume_existing(finding)]
-    return introduced
+    base_texts |= {path: text for path, text in context.deleted_texts.items() if language_of(path).name == tool.language}
+    existing = _ExistingFindings(context, _run(tool, base_texts))
+    return [finding for finding in _run(tool, head_texts) if not existing.consume(finding)]
 
 
-class _FileRevisions:
-    """One file's functions at head and base, and the base findings not yet matched to a head finding."""
+class _ExistingFindings:
+    """The base findings not yet matched to a head finding."""
 
-    def __init__(self, change: FileChange, context: CheckContext, base_findings: list[Finding]):
-        self.change = change
-        self.head_functions = _functions(context.lexed.get(change.path))
-        self.base_functions = _functions(context.base_lexed.get(change.path))
-        self.pairs = context.function_pairs(change)
-        self.unmatched = _grouped(base_findings, lambda finding: finding.rule.key)
+    def __init__(self, context: CheckContext, base_findings: list[Finding]):
+        self.context = context
+        self.changes = {change.path: change for change in context.changes}
+        self.unmatched = _by_rule_and_path(base_findings)
 
-    def consume_existing(self, finding: Finding) -> bool:
+    def consume(self, finding: Finding) -> bool:
         """True, and the base match is used up, when base already had this finding (or a worse one)."""
-        candidates = self.unmatched.get(finding.rule.key, [])
-        match = next((base for base in candidates if self._corresponds(finding, base)), None)
+        path = finding.location.path
+        head_function = enclosing_function(finding.location.line, _functions(self.context.lexed.get(path)))
+        if finding.rule.key in MEASURES and head_function is not None:
+            return self._consume_measured(finding, self.context.base_counterpart(path, head_function))
+        base_line = self.changes[path].line_map.base_line(finding.location.line)
+        return self._consume_first(finding, path, lambda base: base.location.line == base_line)
+
+    def _consume_measured(self, finding: Finding, counterpart: LocatedFunction | None) -> bool:
+        if counterpart is None:
+            return False
+        functions = _functions(self.context.base_lexed.get(counterpart.path))
+        return self._consume_first(
+            finding, counterpart.path,
+            lambda base: enclosing_function(base.location.line, functions) == counterpart.function and _measure(base) >= _measure(finding))
+
+    def _consume_first(self, finding: Finding, base_path: str, corresponds: Callable[[Finding], bool]) -> bool:
+        candidates = self.unmatched.get((finding.rule.key, base_path), [])
+        match = next((base for base in candidates if corresponds(base)), None)
         if match is not None:
             candidates.remove(match)
         return match is not None
-
-    def _corresponds(self, finding: Finding, base: Finding) -> bool:
-        head_function = enclosing_function(finding.location.line, self.head_functions)
-        if finding.rule.key in MEASURES and head_function is not None:
-            counterpart = self.pairs.get(head_function)
-            same_function = counterpart is not None and enclosing_function(base.location.line, self.base_functions) == counterpart
-            return same_function and _measure(base) >= _measure(finding)
-        return self.change.line_map.base_line(finding.location.line) == base.location.line
 
 
 def _functions(lexed: Lexed | None) -> list[Function]:
@@ -132,15 +133,11 @@ def _measure(finding: Finding) -> int:
     return int(measured.group(1)) if measured else 0
 
 
-def _grouped(findings: list[Finding], key: Callable[[Finding], str]) -> dict[str, list[Finding]]:
-    grouped: dict[str, list[Finding]] = {}
+def _by_rule_and_path(findings: list[Finding]) -> dict[tuple[str, str], list[Finding]]:
+    grouped: dict[tuple[str, str], list[Finding]] = {}
     for finding in findings:
-        grouped.setdefault(key(finding), []).append(finding)
+        grouped.setdefault((finding.rule.key, finding.location.path), []).append(finding)
     return grouped
-
-
-def _by_path(findings: list[Finding]) -> dict[str, list[Finding]]:
-    return _grouped(findings, lambda finding: finding.location.path)
 
 
 def _run(tool: _Tool, texts: dict[str, str]) -> list[Finding]:

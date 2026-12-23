@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from enum import Enum
 from functools import cached_property
 
-from .correspondence import FileFunctions, pair_functions
+from .correspondence import FileFunctions, LocatedFunction, Pairs, pair_functions, pair_moved_functions
 from .git import FileChange, Repository, Revisions
 from .lexing import language_of, lex_files
 from .paths import GENERATED_OR_VENDORED, matches_any
@@ -28,13 +28,13 @@ class CheckContext:
         self.repository = repository
         self.revisions = revisions
         self.options = options
-        self.changes = [change for change in repository.changes(revisions) if self.is_checked(change)]
-        self._function_pairs: dict[str, dict[Function, Function]] = {}
+        source_changes = [change for change in repository.changes(revisions) if self.is_source(change)]
+        self.changes = [change for change in source_changes if change.status != "D" and change.head_is_regular_file]
+        self.deletions = [change for change in source_changes if change.status == "D" and change.base_is_regular_file]
 
-    def is_checked(self, change: FileChange) -> bool:
+    def is_source(self, change: FileChange) -> bool:
         excluded = matches_any(change.path, GENERATED_OR_VENDORED + self.options.excludes)
-        is_source = change.head_is_regular_file and language_of(change.path) is not None
-        return change.status != "D" and is_source and not excluded
+        return language_of(change.path) is not None and not excluded
 
     @cached_property
     def head_texts(self) -> dict[str, str]:
@@ -49,21 +49,35 @@ class CheckContext:
         return {change.path: by_old_path[change.old_path] for change in existing if change.old_path in by_old_path}
 
     @cached_property
+    def deleted_texts(self) -> dict[str, str]:
+        """Base contents of the source files the PR deletes."""
+        return readable_texts(self.repository, self.revisions.base, [change.path for change in self.deletions])
+
+    @cached_property
     def lexed(self) -> dict[str, Lexed]:
         """Head files that lexed cleanly; the others are listed in unchecked."""
         return _lexed_only(self.head_texts)
 
     @cached_property
     def base_lexed(self) -> dict[str, Lexed]:
-        return _lexed_only(self.base_texts)
+        """Files as they were before the PR, by head path; a file the PR deletes keeps its own path."""
+        return _lexed_only(self.base_texts | self.deleted_texts)
 
-    def function_pairs(self, change: FileChange) -> dict[Function, Function]:
-        """Each head function of the file mapped to the base function it continues; new functions are absent."""
-        if change.path not in self._function_pairs:
-            head = _file_functions(self.lexed.get(change.path), self.head_texts.get(change.path, ""))
-            base = _file_functions(self.base_lexed.get(change.path), self.base_texts.get(change.path, ""))
-            self._function_pairs[change.path] = pair_functions(change, head, base)
-        return self._function_pairs[change.path]
+    def base_counterpart(self, path: str, function: Function) -> LocatedFunction | None:
+        """The base function that a head function of the file continues; None when the function is new."""
+        return self._counterparts.get(LocatedFunction(path, function))
+
+    @cached_property
+    def _counterparts(self) -> Pairs:
+        in_file = {LocatedFunction(change.path, head): LocatedFunction(change.path, base)
+                   for change in self.changes for head, base in self._pairs_within(change).items()}
+        base_texts = self.base_texts | self.deleted_texts
+        return pair_moved_functions(in_file, _function_texts(self.lexed, self.head_texts), _function_texts(self.base_lexed, base_texts))
+
+    def _pairs_within(self, change: FileChange) -> dict[Function, Function]:
+        head = _file_functions(self.lexed.get(change.path), self.head_texts.get(change.path, ""))
+        base = _file_functions(self.base_lexed.get(change.path), self.base_texts.get(change.path, ""))
+        return pair_functions(change, head, base)
 
     @cached_property
     def unchecked(self) -> list[str]:
@@ -81,3 +95,8 @@ def _lexed_only(texts: dict[str, str]) -> dict[str, Lexed]:
 
 def _file_functions(lexed: Lexed | None, text: str) -> FileFunctions:
     return FileFunctions(lexed.functions if lexed else [], text.split("\n"))
+
+
+def _function_texts(lexed: dict[str, Lexed], texts: dict[str, str]) -> dict[LocatedFunction, str]:
+    files = {path: _file_functions(file, texts[path]) for path, file in lexed.items()}
+    return {LocatedFunction(path, function): file.text(function) for path, file in files.items() for function in file.functions}

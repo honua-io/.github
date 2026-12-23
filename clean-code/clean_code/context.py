@@ -80,7 +80,7 @@ class CheckContext:
         head_texts, base_texts = _function_texts(self.lexed, self.head_texts), self._comparable_base_functions
         in_place = self._pairs_in_place(self.changes, {})
         settled = {head: base for head, base in in_place.items() if head.function.name == base.function.name}
-        settled |= renamed_in_place(in_place, head_texts, base_texts)
+        settled |= renamed_in_place(in_place, _without(head_texts, settled.keys()), _without(base_texts, settled.values()))
         candidates = _without(head_texts, settled.keys())
         moves = pair_moves(_renamed_in_place_first(candidates, in_place), _without(base_texts, settled.values()))
         disturbed = {located.path for pair in moves.items() for located in pair}

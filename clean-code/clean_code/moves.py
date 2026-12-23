@@ -39,11 +39,17 @@ Texts = dict[LocatedFunction, str]
 
 
 def renamed_in_place(in_place: Pairs, head_texts: Texts, base_texts: Texts) -> Pairs:
-    """The pairs whose function stayed and only took a new name; a name another base function had is a move instead."""
+    """The pairs whose function stayed: untouched, or with a new name that no base function in question had."""
     base_names = {base.function.name for base in base_texts}
-    return {head: base for head, base in in_place.items()
-            if head.function.name not in base_names and head in head_texts and base in base_texts
-            and _shared(_phrases(head_texts[head]), _phrases(base_texts[base])) >= MINIMUM_SHARED_PHRASES_OF_A_RENAME}
+    renamed: Pairs = {}
+    for head, base in in_place.items():
+        if head not in head_texts or base not in base_texts:
+            continue
+        share = _shared(_phrases(head_texts[head]), _phrases(base_texts[base]))
+        is_new_name = head.function.name not in base_names
+        if head_texts[head] == base_texts[base] or (is_new_name and share >= MINIMUM_SHARED_PHRASES_OF_A_RENAME):
+            renamed[head] = base
+    return renamed
 
 
 def pair_moves(head_texts: Texts, base_texts: Texts) -> Pairs:

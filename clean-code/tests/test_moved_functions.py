@@ -215,6 +215,17 @@ class MovedFunctions(unittest.TestCase):
         head = {"src/Worker.cs": csharp_class(KEEP, method.replace("Handle", "Process")), "src/Other.cs": csharp_class(csharp_method("void Handle()", 34))}
         self.assertEqual(self.findings({"src/Worker.cs": csharp_class(KEEP, method)}, head), [])
 
+    def test_a_third_file_with_the_new_name_does_not_undo_a_rename_in_place(self):
+        method = csharp_method("void Handle()", 60)
+        base = {"src/Worker.cs": csharp_class(KEEP, method), "src/Small.cs": csharp_class(calls("void Process()", "Launch"))}
+        head = {"src/Worker.cs": csharp_class(KEEP, method.replace("Handle", "Process")), "src/Other.cs": csharp_class(csharp_method("void Handle()", 34)),
+                "src/Small.cs": csharp_class(calls("void Process()", "Launch"), KEEP)}
+        self.assertEqual(self.findings(base, head), [])
+        handle = "    def handle(self, a, flag: bool):\n" + "".join(f"        step{n}()\n" for n in range(58))
+        short = "class Renamed:\n    def handle(self, a, flag: bool):\n        begin()\n"
+        head = {"src/a.py": "class Renamed:\n" + handle, "src/b.py": "class Worker:\n" + handle, "src/c.py": "x = 1\n"}
+        self.assertEqual({finding.location.path for finding in self.findings({"src/a.py": "class Worker:\n" + handle, "src/c.py": short}, head)}, {"src/b.py"})
+
     def test_a_short_function_with_a_common_name_continues_only_an_identical_one(self):
         dispose = "    protected virtual void Dispose(bool disposing)\n    {\n        if (disposing) { _stream.Dispose(); }\n    }\n"
         head = {"src/Reader.cs": None, "src/Socket.cs": csharp_class(calls("void Connect(int a)", "Register"), dispose.replace("_stream", "_socket"))}

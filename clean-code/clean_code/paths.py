@@ -36,3 +36,7 @@ def matches_any(path: str, globs: tuple[str, ...]) -> bool:
 def is_test_path(path: str) -> bool:
     return bool(TEST_PATH.search(path))
 
+
+def is_utf8(path: str) -> bool:
+    """False for a name git holds as other bytes; linters that need UTF-8 names do not find such a file."""
+    return not any("\udc80" <= character <= "\udcff" for character in path)

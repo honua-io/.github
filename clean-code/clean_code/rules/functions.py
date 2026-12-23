@@ -46,15 +46,16 @@ def check_functions(context: CheckContext) -> Iterator[Finding]:
     for change in context.changes:
         lexed = context.lexed.get(change.path)
         if lexed is not None:
-            yield from _file_findings(change, lexed.functions, context.function_pairs(change))
+            yield from _file_findings(change, lexed.functions, context)
 
 
-def _file_findings(change: FileChange, functions: list[Function], pairs: dict[Function, Function]) -> Iterator[Finding]:
+def _file_findings(change: FileChange, functions: list[Function], context: CheckContext) -> Iterator[Finding]:
     language = language_of(change.path).name
     for function in functions:
         added = [line for line in range(function.start, function.end + 1) if line in change.added_lines]
         if added:
-            touched = _FunctionChange(function, pairs.get(function), Location(change.path, added[0]))
+            counterpart = context.base_counterpart(change.path, function)
+            touched = _FunctionChange(function, counterpart and counterpart.function, Location(change.path, added[0]))
             yield from _length_findings(touched)
             yield from _parameter_findings(touched, language)
             for name in touched.added_names("is_output"):

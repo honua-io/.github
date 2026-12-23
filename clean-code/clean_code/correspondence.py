@@ -73,7 +73,7 @@ def _unique_name_scores(head: FileFunctions, base: FileFunctions, pairs: dict[Fu
 
 def _similarity_scores(head: FileFunctions, base: FileFunctions, pairs: dict[Function, Function]):
     free_base = [function for function in base.candidates if function not in set(pairs.values())]
-    for head_function in (function for function in head.functions if function not in pairs):
+    for head_function in (function for function in head.candidates if function not in pairs):
         for base_function in free_base:
             ratio = SequenceMatcher(None, head.text(head_function), base.text(base_function)).ratio()
             if ratio >= MINIMUM_SIMILARITY:

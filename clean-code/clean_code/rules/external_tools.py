@@ -87,7 +87,7 @@ def _introduced_findings(context: CheckContext, tool: _Tool) -> list[Finding]:
     if not head_texts:
         return []
     base_texts = {path: context.base_texts[path] for path in paths if path in context.base_texts}
-    removed_texts = {path: text for path, text in context.removed_texts.items()
+    removed_texts = {path: text for path, text in context.removed_texts_with_moves.items()
                      if language_of(path).name == tool.language and is_utf8(path)}
     existing = _ExistingFindings(context, _run(tool, base_texts) + _run(tool, removed_texts))
     return [finding for finding in _run(tool, head_texts) if not existing.consume(finding)]

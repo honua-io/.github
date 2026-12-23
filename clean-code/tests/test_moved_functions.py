@@ -188,6 +188,20 @@ class MovedFunctions(unittest.TestCase):
         base = {"src/Worker.cs": csharp_class(KEEP, moved), "src/Other.cs": csharp_class(csharp_method("void Tiny()", 1))}
         self.assertEqual(self.findings(base, {"src/Worker.cs": csharp_class(KEEP), "src/Other.cs": csharp_class(moved)}), [])
 
+    def test_a_function_that_moved_in_is_not_paired_again_with_a_similar_one_that_was_removed(self):
+        moved = csharp_method("void Handle()", 60)
+        for previous, copies, reported in ((39, {}, []), (58, {"src/Copy.cs": csharp_class(moved)}, ["Handle"])):
+            with self.subTest(previous):
+                base = {"src/Worker.cs": csharp_class(KEEP, moved), "src/Other.cs": csharp_class(KEEP, csharp_method("void Previous()", previous))}
+                head = {"src/Worker.cs": csharp_class(KEEP), "src/Other.cs": csharp_class(KEEP, moved)} | copies
+                self.assertEqual([finding.message.split()[0] for finding in self.findings(base, head)], reported)
+
+    def test_an_edited_move_keeps_its_baseline_when_a_new_function_takes_its_place(self):
+        moved = csharp_method("void Handle()", 60)
+        head = {"src/Worker.cs": csharp_class(KEEP, csharp_method("void Other()", 3).replace("Step", "Launch")),
+                "src/Handle.cs": csharp_class(moved.replace("Step7()", "StepSeven()"))}
+        self.assertEqual(self.findings({"src/Worker.cs": csharp_class(KEEP, moved)}, head), [])
+
     def test_a_short_function_with_a_common_name_continues_only_an_identical_one(self):
         dispose = "    protected virtual void Dispose(bool disposing)\n    {\n        if (disposing) { _stream.Dispose(); }\n    }\n"
         head = {"src/Reader.cs": None, "src/Socket.cs": csharp_class(calls("void Connect(int a)", "Register"), dispose.replace("_stream", "_socket"))}

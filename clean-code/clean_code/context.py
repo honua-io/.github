@@ -6,7 +6,7 @@ from functools import cached_property
 from .correspondence import FileFunctions, pair_functions
 from .git import FileChange, Repository, Revisions
 from .lexing import language_of, lex_files
-from .moves import LocatedFunction, Pairs, Texts, pair_edited_moves, pair_identical_moves
+from .moves import LocatedFunction, Pairs, Texts, pair_moves
 from .paths import GENERATED_OR_VENDORED, matches_any
 from .tokens import Function, Lexed
 
@@ -70,15 +70,21 @@ class CheckContext:
         return self._counterparts.get(LocatedFunction(path, function))
 
     @cached_property
+    def removed_texts_with_moves(self) -> dict[str, str]:
+        """The removed files that at least one head function came from."""
+        origins = {base.path for base in self._counterparts.values()}
+        return {path: text for path, text in self.removed_texts.items() if path in origins}
+
+    @cached_property
     def _counterparts(self) -> Pairs:
         head_texts, base_texts = _function_texts(self.lexed, self.head_texts), self._comparable_base_functions
         in_place = self._pairs_in_place(self.changes, {})
         settled = {head: base for head, base in in_place.items() if head.function.name == base.function.name}
-        moves = pair_identical_moves(_without(head_texts, settled.keys()), _without(base_texts, settled.values()))
+        candidates = _without(head_texts, settled.keys())
+        moves = pair_moves(_renamed_in_place_first(candidates, in_place), _without(base_texts, settled.values()))
         disturbed = {located.path for pair in moves.items() for located in pair}
         undisturbed = {head: base for head, base in in_place.items() if head.path not in disturbed}
-        pairs = undisturbed | moves | self._pairs_in_place([change for change in self.changes if change.path in disturbed], moves)
-        return pairs | pair_edited_moves(_without(head_texts, pairs.keys()), _without(base_texts, pairs.values()))
+        return undisturbed | moves | self._pairs_in_place([change for change in self.changes if change.path in disturbed], moves)
 
     @property
     def _comparable_base_functions(self) -> Texts:
@@ -117,6 +123,11 @@ def _file_functions(lexed: Lexed | None, text: str) -> FileFunctions:
 def _without(texts: Texts, excluded: Iterable[LocatedFunction]) -> Texts:
     left_out = set(excluded)
     return {located: text for located, text in texts.items() if located not in left_out}
+
+
+def _renamed_in_place_first(texts: Texts, in_place: Pairs) -> Texts:
+    """Of two copies of one moved function, the one that also replaced another function has the first claim to it."""
+    return dict(sorted(texts.items(), key=lambda entry: entry[0] not in in_place))
 
 
 def _passing_over(functions: FileFunctions, path: str, moved: Iterable[LocatedFunction]) -> FileFunctions:

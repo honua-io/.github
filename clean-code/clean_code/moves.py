@@ -37,7 +37,15 @@ Pairs = dict[LocatedFunction, LocatedFunction]
 Texts = dict[LocatedFunction, str]
 
 
-def pair_identical_moves(head_texts: Texts, base_texts: Texts) -> Pairs:
+def pair_moves(head_texts: Texts, base_texts: Texts) -> Pairs:
+    identical = _pair_identical(head_texts, base_texts)
+    taken = set(identical.values())
+    arrived = {head: text for head, text in head_texts.items() if head not in identical}
+    departed = {base: text for base, text in base_texts.items() if base not in taken}
+    return identical | _pair_edited(arrived, departed)
+
+
+def _pair_identical(head_texts: Texts, base_texts: Texts) -> Pairs:
     departed: dict[tuple, list[LocatedFunction]] = {}
     for base, text in base_texts.items():
         departed.setdefault((base.language_and_name, ACCESS_MODIFIER.sub("", text)), []).append(base)
@@ -51,7 +59,7 @@ def pair_identical_moves(head_texts: Texts, base_texts: Texts) -> Pairs:
     return pairs
 
 
-def pair_edited_moves(head_texts: Texts, base_texts: Texts) -> Pairs:
+def _pair_edited(head_texts: Texts, base_texts: Texts) -> Pairs:
     pairs: Pairs = {}
     taken: set[LocatedFunction] = set()
     for _, head, base in sorted(_similar_moves(head_texts, base_texts), key=lambda entry: entry[0], reverse=True):

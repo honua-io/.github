@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from enum import Enum
 from functools import cached_property
@@ -70,15 +71,14 @@ class CheckContext:
 
     @cached_property
     def _counterparts(self) -> Pairs:
-        in_place = self._pairs_in_place(self.changes, frozenset())
         head_texts, base_texts = _function_texts(self.lexed, self.head_texts), self._comparable_base_functions
-        kept = {base for head, base in in_place.items() if head.function.name == base.function.name}
-        moves = pair_identical_moves(_without(head_texts, set(in_place)), _without(base_texts, kept))
-        left = frozenset(moves.values())
-        displaced = {head.path for head, base in in_place.items() if base in left}
-        in_place |= self._pairs_in_place([change for change in self.changes if change.path in displaced], left)
-        pairs = {head: base for head, base in in_place.items() if base not in left} | moves
-        return pairs | pair_edited_moves(_without(head_texts, set(pairs)), _without(base_texts, set(pairs.values())))
+        in_place = self._pairs_in_place(self.changes, {})
+        settled = {head: base for head, base in in_place.items() if head.function.name == base.function.name}
+        moves = pair_identical_moves(_without(head_texts, settled.keys()), _without(base_texts, settled.values()))
+        disturbed = {located.path for pair in moves.items() for located in pair}
+        undisturbed = {head: base for head, base in in_place.items() if head.path not in disturbed}
+        pairs = undisturbed | moves | self._pairs_in_place([change for change in self.changes if change.path in disturbed], moves)
+        return pairs | pair_edited_moves(_without(head_texts, pairs.keys()), _without(base_texts, pairs.values()))
 
     @property
     def _comparable_base_functions(self) -> Texts:
@@ -86,15 +86,14 @@ class CheckContext:
         known = {path: lexed for path, lexed in self.base_lexed.items() if path in self.lexed or path in self.removed_texts}
         return _function_texts(known, self.base_texts | self.removed_texts)
 
-    def _pairs_in_place(self, changes: list[FileChange], left: frozenset[LocatedFunction]) -> Pairs:
-        """Pairs within each file, passing over base functions that left for another file."""
+    def _pairs_in_place(self, changes: list[FileChange], moves: Pairs) -> Pairs:
+        """Pairs within each file, passing over the functions that moved between files."""
         pairs: Pairs = {}
         for change in changes:
             head = _file_functions(self.lexed.get(change.path), self.head_texts.get(change.path, ""))
             base = _file_functions(self.base_lexed.get(change.path), self.base_texts.get(change.path, ""))
-            remaining = replace(base, departed=frozenset(located.function for located in left if located.path == change.path))
-            pairs |= {LocatedFunction(change.path, new): LocatedFunction(change.path, old)
-                      for new, old in pair_functions(change, head, remaining).items()}
+            stayed = pair_functions(change, _passing_over(head, change.path, moves.keys()), _passing_over(base, change.path, moves.values()))
+            pairs |= {LocatedFunction(change.path, new): LocatedFunction(change.path, old) for new, old in stayed.items()}
         return pairs
 
     @cached_property
@@ -115,8 +114,13 @@ def _file_functions(lexed: Lexed | None, text: str) -> FileFunctions:
     return FileFunctions(lexed.functions if lexed else [], text.split("\n"))
 
 
-def _without(texts: Texts, excluded: set[LocatedFunction]) -> Texts:
-    return {located: text for located, text in texts.items() if located not in excluded}
+def _without(texts: Texts, excluded: Iterable[LocatedFunction]) -> Texts:
+    left_out = set(excluded)
+    return {located: text for located, text in texts.items() if located not in left_out}
+
+
+def _passing_over(functions: FileFunctions, path: str, moved: Iterable[LocatedFunction]) -> FileFunctions:
+    return replace(functions, moved=frozenset(located.function for located in moved if located.path == path))
 
 
 def _function_texts(lexed: dict[str, Lexed], texts: dict[str, str]) -> Texts:

@@ -19,12 +19,12 @@ MINIMUM_SIMILARITY = 0.75
 class FileFunctions:
     functions: list[Function]
     lines: list[str]
-    departed: frozenset[Function] = frozenset()
+    moved: frozenset[Function] = frozenset()
 
     @property
     def candidates(self) -> list[Function]:
-        """The functions that may be paired within the file: those that did not move to another one."""
-        return [function for function in self.functions if function not in self.departed]
+        """The functions that may be paired within the file: those that did not move from or to another one."""
+        return [function for function in self.functions if function not in self.moved]
 
     def owned_lines(self, function: Function) -> set[int]:
         """The function's lines that no function nested inside it claims."""
@@ -56,7 +56,7 @@ def _assign(pairs: dict[Function, Function], scored: Iterator[tuple[float, Funct
 
 def _unchanged_line_scores(change: FileChange, head: FileFunctions, base: FileFunctions):
     base_owned = {function: base.owned_lines(function) for function in base.candidates}
-    for head_function in head.functions:
+    for head_function in head.candidates:
         images = {change.line_map.base_line(line) for line in head.owned_lines(head_function)} - {None}
         for base_function, owned in base_owned.items():
             if shared := len(images & owned):
@@ -65,7 +65,7 @@ def _unchanged_line_scores(change: FileChange, head: FileFunctions, base: FileFu
 
 def _unique_name_scores(head: FileFunctions, base: FileFunctions, pairs: dict[Function, Function]):
     free_base = [function for function in base.candidates if function not in set(pairs.values())]
-    for head_function in head.functions:
+    for head_function in head.candidates:
         same_name = [function for function in free_base if function.name == head_function.name]
         if head_function not in pairs and len(same_name) == 1:
             yield 1.0, head_function, same_name[0]

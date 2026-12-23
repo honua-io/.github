@@ -174,14 +174,43 @@ class MovedFunctions(unittest.TestCase):
                 head = {"src/Worker.cs": csharp_class(stays.replace("void", "static void")), "src/Foo.cs": csharp_class(moves)}
                 self.assertEqual(self.findings({"src/Worker.cs": csharp_class(*methods)}, head), [])
 
+    def test_one_base_function_is_the_baseline_of_one_function_only(self):
+        parameters = "(int a, int b, int c, int d, bool force)"
+        alpha, beta, fresh = ([f"{word}{n}();" for n in range(60)] for word in ("Alpha", "Beta", "Fresh"))
+        base = {"src/Worker.cs": csharp_class(body_of("void Foo" + parameters, alpha), body_of("void Bar" + parameters, beta))}
+        head = {"src/Worker.cs": csharp_class(body_of("void Baz" + parameters, alpha[:45] + beta[:20]), body_of("void Qux" + parameters, beta[45:] + fresh[:45])),
+                "src/Copy.cs": csharp_class(body_of("void Foo" + parameters, alpha))}
+        self.assertEqual({finding.message.split()[0] for finding in self.findings(base, head)} & {"Baz", "Foo"}, set())
+        self.assertEqual(self.keys(base, head), {LENGTH, PARAMETERS, FLAG})
+
+    def test_a_function_moved_to_where_another_was_removed_is_not_reported(self):
+        moved = csharp_method(WIDE_SIGNATURE, 60)
+        base = {"src/Worker.cs": csharp_class(KEEP, moved), "src/Other.cs": csharp_class(csharp_method("void Tiny()", 1))}
+        self.assertEqual(self.findings(base, {"src/Worker.cs": csharp_class(KEEP), "src/Other.cs": csharp_class(moved)}), [])
+
+    def test_a_short_function_with_a_common_name_continues_only_an_identical_one(self):
+        dispose = "    protected virtual void Dispose(bool disposing)\n    {\n        if (disposing) { _stream.Dispose(); }\n    }\n"
+        head = {"src/Reader.cs": None, "src/Socket.cs": csharp_class(calls("void Connect(int a)", "Register"), dispose.replace("_stream", "_socket"))}
+        self.assertEqual(self.keys({"src/Reader.cs": csharp_class(KEEP, dispose)}, head), {FLAG})
+
     def test_a_deleted_file_with_a_name_that_is_not_utf8_is_read(self):
         path = os.fsdecode(b"src/caf\xe9.cs")
         moved = csharp_method(WIDE_SIGNATURE, 60)
         self.assertEqual(self.findings({path: csharp_class(KEEP, moved)}, {path: None, "src/Cafe.cs": csharp_class(KEEP, moved)}), [])
+        script = os.fsdecode(b"src/caf\xe9.ts")
+        self.assertEqual(self.findings({script: WIDE_TYPESCRIPT, "src/a.ts": "export const a = 1;\n"}, {script: None, "src/a.ts": "export const a = 2;\n"}), [])
 
     def test_a_renamed_file_may_take_a_deleted_file_as_its_folder(self):
         base = {"src/a.ts": WIDE_TYPESCRIPT, "src/x.ts": "export const z = 3;\n" * 9}
         self.assertEqual(self.findings(base, {"src/a.ts": None, "src/x.ts": None, "src/a.ts/x.ts": "export const z = 3;\n" * 9}), [])
+
+    def test_many_functions_of_one_name_are_compared_within_the_job_limit(self):
+        def files(folder: str, start: int) -> dict[str, str]:
+            return {f"{folder}/F{file}.cs": csharp_class(*(repetitive_method(f"Handle{name}", start + file) for name in range(8))) for file in range(40)}
+        base, head = files("src/old", 0), files("src/new", 40)
+        started = time.monotonic()
+        self.findings(base, head | dict.fromkeys(base))
+        self.assertLess(time.monotonic() - started, 100)
 
     def test_large_moves_are_compared_within_the_job_limit(self):
         lines = 1_200
@@ -196,6 +225,14 @@ class MovedFunctions(unittest.TestCase):
 
 def typescript_class(name: str, dependency: str) -> str:
     return f"export class {name} {{\n  constructor(private readonly http: HttpClient, {dependency}: Queue, log: Log, silent: boolean) {{}}\n}}\n"
+
+
+def body_of(signature: str, statements: list[str]) -> str:
+    return f"    {signature}\n    {{\n" + "".join(f"        {statement}\n" for statement in statements) + "    }\n"
+
+
+def repetitive_method(name: str, seed: int) -> str:
+    return body_of(f"void {name}()", [f"_store.Put(item{(n * 7 + seed) % 11}, value{(n + seed) % 5}, token);" for n in range(96)])
 
 
 def suite_of(subject: str, cases: int) -> str:

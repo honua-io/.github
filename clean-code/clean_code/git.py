@@ -98,7 +98,7 @@ class Repository:
             return unsafe
         request = "".join(f"{revision}:{path}\n" for path in readable)
         done = subprocess.run(
-            ["git", "cat-file", "--batch"], cwd=self.root, input=request.encode(), capture_output=True, check=True
+            ["git", "cat-file", "--batch"], cwd=self.root, input=request.encode(errors="surrogateescape"), capture_output=True, check=True
         )
         return unsafe | {path: _decode(blob) for path, blob in _parse_batch(done.stdout, readable)}
 

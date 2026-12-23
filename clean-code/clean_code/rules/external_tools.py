@@ -13,9 +13,10 @@ from pathlib import Path
 from ..budgets import BUDGETS
 from ..catalog import RULES
 from ..context import CheckContext
-from ..correspondence import LocatedFunction, enclosing_function
+from ..correspondence import enclosing_function
 from ..findings import Finding, Location
 from ..lexing import PYTHON, TYPESCRIPT, language_of
+from ..moves import LocatedFunction
 from ..tokens import Function, Lexed
 
 TOOL_DIRECTORY = Path(__file__).resolve().parents[2]
@@ -85,8 +86,8 @@ def _introduced_findings(context: CheckContext, tool: _Tool) -> list[Finding]:
     if not head_texts:
         return []
     base_texts = {path: context.base_texts[path] for path in paths if path in context.base_texts}
-    base_texts |= {path: text for path, text in context.deleted_texts.items() if language_of(path).name == tool.language}
-    existing = _ExistingFindings(context, _run(tool, base_texts))
+    removed_texts = {path: text for path, text in context.removed_texts.items() if language_of(path).name == tool.language}
+    existing = _ExistingFindings(context, _run(tool, base_texts) + _run(tool, removed_texts))
     return [finding for finding in _run(tool, head_texts) if not existing.consume(finding)]
 
 

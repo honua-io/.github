@@ -1,3 +1,5 @@
+import os
+import time
 import unittest
 
 from clean_code.check import run_checks
@@ -80,7 +82,7 @@ class MovedFunctions(unittest.TestCase):
     def test_a_moved_function_that_newly_passes_the_length_budget_is_reported(self):
         base = {"src/Worker.cs": csharp_class(KEEP, csharp_method("void Handle()", 36))}
         head = {"src/Worker.cs": csharp_class(KEEP), "src/Handle.cs": csharp_class(csharp_method("void Handle()", 40))}
-        self.assertEqual(self.keys(base, head), {LENGTH})
+        self.assertIn("grew from 39 to 43", self.findings(base, head)[0].message)
 
     def test_a_new_bad_function_next_to_a_moved_one_is_reported(self):
         moved = csharp_method(WIDE_SIGNATURE, 60)
@@ -138,6 +140,73 @@ class MovedFunctions(unittest.TestCase):
         head = {"src/a.py": "keep = 1\n", "src/b.py": WIDE_PYTHON.replace("e)", "e, f)"),
                 "src/a.ts": "export const keep = 1;\n", "src/b.ts": WIDE_TYPESCRIPT.replace("e: number", "e: number, f: number")}
         self.assertEqual(self.keys(base, head), {"ruff/PLR0913", "eslint/max-params"})
+
+    def test_anonymous_functions_and_constructors_continue_only_an_identical_one(self):
+        printer, mailer = typescript_class("Printer", "queue"), typescript_class("Mailer", "store")
+        cases = {"callback": ({FLAG}, "items.forEach((item, force: boolean) => { log(item); });\n", "orders.forEach((order, silent: boolean) => { log(order); });\n"),
+                 "constructor": ({FLAG, "eslint/max-params"}, mailer, printer)}
+        for name, (reported, before, after) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.keys({"src/old.ts": before}, {"src/old.ts": None, "src/new.ts": after}), reported)
+                self.assertEqual(self.keys({"src/old.ts": before}, {"src/old.ts": None, "src/new.ts": "export const n = 1;\n" + before}), set())
+
+    def test_unrelated_test_suites_do_not_inherit_from_a_deleted_one(self):
+        head = {"t/slug.test.ts": None, "t/tax.test.ts": suite_of("computeTax", 15)}
+        self.assertEqual(self.keys({"t/slug.test.ts": suite_of("slugify", 15)}, head), {LENGTH})
+
+    def test_a_copy_is_new_when_the_file_it_came_from_cannot_be_read(self):
+        method = csharp_method(WIDE_SIGNATURE, 60)
+        unreadable = {"unterminated": csharp_class(KEEP, method) + 'var text = """;\n', "not UTF-8": b"\xff\xfe" + csharp_class(method).encode()}
+        for name, content in unreadable.items():
+            with self.subTest(name):
+                head = {"src/Worker.cs": content, "src/Copy.cs": csharp_class(method)}
+                self.assertLessEqual({LENGTH, PARAMETERS}, self.keys({"src/Worker.cs": csharp_class(KEEP, method)}, head))
+
+    def test_a_replacement_in_the_same_file_is_not_a_move(self):
+        base = csharp_class(calls("void Process(Alpha a, int b, int c, bool d)", "Register"), calls("void Process(Beta a, int b, int c, bool d)", "Unsubscribe"))
+        head = csharp_class(calls("void Process(Gamma a, int b, int c, bool e)", "Recalculate"))
+        self.assertEqual(self.keys({"src/Worker.cs": base}, {"src/Worker.cs": head}), {PARAMETERS, FLAG})
+
+    def test_a_function_that_stays_keeps_its_baseline_when_its_twin_moves(self):
+        stays, moves = (csharp_method(f"void {name}(int a, int b, int c, int d)", 60) for name in ("Bar", "Foo"))
+        for name, methods in {"first": (stays, moves), "last": (moves, stays)}.items():
+            with self.subTest(name):
+                head = {"src/Worker.cs": csharp_class(stays.replace("void", "static void")), "src/Foo.cs": csharp_class(moves)}
+                self.assertEqual(self.findings({"src/Worker.cs": csharp_class(*methods)}, head), [])
+
+    def test_a_deleted_file_with_a_name_that_is_not_utf8_is_read(self):
+        path = os.fsdecode(b"src/caf\xe9.cs")
+        moved = csharp_method(WIDE_SIGNATURE, 60)
+        self.assertEqual(self.findings({path: csharp_class(KEEP, moved)}, {path: None, "src/Cafe.cs": csharp_class(KEEP, moved)}), [])
+
+    def test_a_renamed_file_may_take_a_deleted_file_as_its_folder(self):
+        base = {"src/a.ts": WIDE_TYPESCRIPT, "src/x.ts": "export const z = 3;\n" * 9}
+        self.assertEqual(self.findings(base, {"src/a.ts": None, "src/x.ts": None, "src/a.ts/x.ts": "export const z = 3;\n" * 9}), [])
+
+    def test_large_moves_are_compared_within_the_job_limit(self):
+        lines = 1_200
+        moved = csharp_method("void Handle()", lines).replace("();", "(first, second, third);")
+        base = {"src/Worker.cs": csharp_class(KEEP, moved), "t/a.test.ts": suite_of("read", 400)}
+        head = {"src/Worker.cs": csharp_class(KEEP), "src/Handle.cs": csharp_class(moved.replace("Step7(", "StepSeven(")),
+                "t/a.test.ts": None, "t/sub/b.test.ts": suite_of("write", 400)}
+        started = time.monotonic()
+        self.assertEqual({finding.location.path for finding in self.findings(base, head)}, {"t/sub/b.test.ts"})
+        self.assertLess(time.monotonic() - started, 60)
+
+
+def typescript_class(name: str, dependency: str) -> str:
+    return f"export class {name} {{\n  constructor(private readonly http: HttpClient, {dependency}: Queue, log: Log, silent: boolean) {{}}\n}}\n"
+
+
+def suite_of(subject: str, cases: int) -> str:
+    body = "".join(f"  it('{subject} {n}', () => {{\n    const result = {subject}({n});\n    expect(result).toBe({n});\n  }});\n" for n in range(cases))
+    return f"describe('{subject}', () => {{\n{body}}});\n"
+
+
+def calls(signature: str, method: str) -> str:
+    """A method that shares no whole line, not even a brace, with one that makes other calls."""
+    receivers = [(method + "abcdefgh")[n % 5:n % 5 + 6] for n in range(14)]
+    return f"    {signature} {{\n" + "".join(f"        {name}{n}.{method}(a, b, c, d);\n" for n, name in enumerate(receivers)) + f"    }} // {method}\n"
 
 
 if __name__ == "__main__":

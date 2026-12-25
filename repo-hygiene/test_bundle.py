@@ -1,8 +1,11 @@
+from contextlib import redirect_stdout
 import importlib.util
+import io
 import json
 from pathlib import Path
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -189,7 +192,82 @@ class BundleCliTests(unittest.TestCase):
         self.assertIn("could not evaluate", result.stderr)
 
 
+class CurrentPullRequestTests(unittest.TestCase):
+    EXCEPTION_BODY = "Bundle-exception: trunk-red — restore the required check"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.event = Path(temp.name) / "event.json"
+
+    def pr(self, body, labels=()):
+        return {"number": 7, "body": body, "labels": [{"name": label} for label in labels],
+                "user": {"login": "maintainer", "type": "User"}}
+
+    def save_event(self, pr):
+        self.event.write_text(json.dumps({"repository": {"full_name": "honua-io/example"}, "pull_request": pr}))
+
+    def check(self, current):
+        """Run the check while GitHub returns `current`, or fails with it."""
+        outcome = ({"side_effect": current} if isinstance(current, Exception)
+                   else {"return_value": SimpleNamespace(stdout=json.dumps(current))})
+        output = io.StringIO()
+        with patch.object(BUNDLE.subprocess, "run", **outcome) as self.read, redirect_stdout(output):
+            code = BUNDLE.check(SimpleNamespace(event=self.event))
+        return code, output.getvalue()
+
+    def test_label_added_after_opening_passes(self):
+        self.save_event(self.pr(self.EXCEPTION_BODY))
+        code, output = self.check(self.pr(self.EXCEPTION_BODY, ["bundle-exception"]))
+        self.assertEqual(code, 0, output)
+
+    def test_pull_request_is_read_once_within_the_time_limit(self):
+        self.save_event(self.pr("Closes #12"))
+        self.check(self.pr("Closes #12"))
+        self.read.assert_called_once()
+        self.assertEqual(self.read.call_args.args[0][-1], "repos/honua-io/example/pulls/7")
+        self.assertEqual(self.read.call_args.kwargs["timeout"], BUNDLE.READ_SECONDS)
+
+    def test_label_removed_after_opening_fails(self):
+        self.save_event(self.pr(self.EXCEPTION_BODY, ["bundle-exception"]))
+        self.assertEqual(self.check(self.pr(self.EXCEPTION_BODY))[0], 1)
+
+    def test_rerun_of_the_opening_run_follows_the_description(self):
+        opened = self.pr("Closes nothing yet")
+        self.save_event(opened)
+        self.assertEqual(self.check(opened)[0], 1)
+        self.assertEqual(self.check(self.pr("Closes #12"))[0], 0)
+
+    def test_unreadable_state_is_logged_and_the_event_decides(self):
+        refused = subprocess.CalledProcessError(1, "gh", stderr="gh: Not Found (HTTP 404)\n")
+        failures = {"HTTP 404": refused, "TimeoutExpired": subprocess.TimeoutExpired("gh", BUNDLE.READ_SECONDS),
+                    "FileNotFoundError": FileNotFoundError("gh")}
+        for saved_body, expected in (("Closes #12", 0), ("No issue", 1)):
+            self.save_event(self.pr(saved_body))
+            for name, failure in failures.items():
+                with self.subTest(failure=name, body=saved_body):
+                    code, output = self.check(failure)
+                    self.assertEqual(code, expected)
+                    self.assertEqual(output.count("cannot read the current pull request"), 1)
+                    self.assertIn(name, output.splitlines()[0])
+
+    def test_answer_for_something_else_is_not_judged(self):
+        self.save_event(self.pr("Closes #12"))
+        for answer in ({"message": "Moved"}, [], {**self.pr(""), "number": 8}, {**self.pr(""), "labels": None}):
+            with self.subTest(answer=answer):
+                code, output = self.check(answer)
+                self.assertEqual(code, 0)
+                self.assertIn("using the event's copy", output)
+
+
 class WorkflowContractTests(unittest.TestCase):
+    def test_bundle_step_can_read_the_pull_request_without_a_new_permission(self):
+        workflow = (ROOT.parent / ".github/workflows/repo-hygiene.yml").read_text()
+        step = workflow.split("- name: Enforce the PR bundle rule", 1)[1]
+        self.assertIn("GH_TOKEN: ${{ github.token }}", step)
+        self.assertEqual(workflow.count("permissions:"), 1)
+        self.assertIn("permissions:\n  contents: read\n\n", workflow)
+
     def test_bundle_remains_in_the_existing_required_job(self):
         workflow = (ROOT.parent / ".github/workflows/repo-hygiene.yml").read_text()
         self.assertEqual(workflow.count("    name: Repository hygiene"), 1)

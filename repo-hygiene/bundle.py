@@ -12,6 +12,7 @@ import sys
 
 PAGE_SIZE = 100
 SEARCH_LIMIT = 1000
+READ_SECONDS = 15
 REFERENCE = r"(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[1-9][0-9]*(?![A-Za-z0-9_])"
 ISSUE_URL = re.compile(
     r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/"
@@ -87,9 +88,32 @@ def decision(pr, repository):
     return False, f"no closing reference. {RULE}"
 
 
+def read_pull_request(repository, number):
+    result = subprocess.run(
+        ["gh", "api", "--hostname", "github.com", f"repos/{repository}/pulls/{number}"],
+        capture_output=True, text=True, check=True, timeout=READ_SECONDS,
+    )
+    pr = json.loads(result.stdout)
+    if pr["number"] != number or not isinstance(pr["labels"], list) or not isinstance(pr["user"], dict):
+        raise ValueError("the response does not describe the pull request")
+    return pr
+
+
+def current_pull_request(event):
+    """The pull request as it is now: the event keeps the labels and text of the moment it was sent."""
+    saved, repository = event["pull_request"], event["repository"]["full_name"]
+    try:
+        return read_pull_request(repository, saved["number"])
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        answer = (getattr(error, "stderr", None) or "").strip().splitlines()
+        detail = f"{type(error).__name__}: {answer[0]}" if answer else type(error).__name__
+        print(f"Bundle policy: cannot read the current pull request ({detail}); using the event's copy.")
+        return saved
+
+
 def check(arguments):
     event = json.loads(arguments.event.read_text())
-    pr = event["pull_request"]
+    pr = current_pull_request(event)
     repository = event["repository"]["full_name"]
     passed, reason = decision(pr, repository)
     print(f"Bundle policy: {'PASS' if passed else 'FAIL'} — {reason}")

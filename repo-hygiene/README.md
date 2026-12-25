@@ -80,8 +80,10 @@ local or cross-repository references, and comma-separated lists. For example,
 `Closes #12, #13, honua-io/other#14` counts three distinct issues. Repeating a
 reference does not count again; comments, code examples and blockquotes do not
 count. The checker does not judge whether the issues are related: reviewers own
-that decision. It reads only the event's PR metadata; candidate code is never
-executed.
+that decision. It judges the labels and body the PR has when the check runs, so a
+rerun of an older run gives the current result. If GitHub does not return the PR
+within 15 seconds, the log says so and the check uses the copy in the event.
+The read needs only `contents: read`. Candidate code is never executed.
 
 Use this body metadata for a permitted exception and lane accounting:
 

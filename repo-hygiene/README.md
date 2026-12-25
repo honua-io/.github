@@ -63,11 +63,11 @@ job, write permission or PR code execution is needed.
 
 The existing `repo-hygiene / Repository hygiene` job also checks PR purpose
 using the current lane rules in `handoffs/grok-eval5/LANE-RULES.md`.
-A human-authored PR passes when its body closes at least three distinct issues,
-closes exactly one issue with at least 300 additions plus deletions,
-or it has the `bundle-exception` label and a one-line permitted reason in its
-body. Size comes from trusted PR event metadata; missing or invalid counts fail closed. The label without a permitted reason fails the
-PR even when it closes three issues. Bot authors (GitHub
+A human-authored PR passes when its body closes at least one issue, or it has the
+`bundle-exception` label and a one-line permitted reason in its body. Keep one PR
+to one area with 1 to 5 fixes and at most about 600 changed lines of product code;
+this size is guidance and is not enforced. The label without a permitted reason
+fails the PR even when it closes an issue. Bot authors (GitHub
 account type `Bot`, including Release Please and Dependabot) bypass only this
 bundle rule; all path and ownership checks still apply. Automated publisher PRs
 opened with a user token are exempt the same way when the head branch is in the

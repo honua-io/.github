@@ -43,6 +43,32 @@ Test the tool from the shared repository:
 python3 -m unittest discover -s repo-hygiene -p 'test_*.py'
 ```
 
+## Vendor names
+
+In a public repository, the same job rejects a pull request that adds a commercial GIS vendor or product name to its title, branch, description or prose files (`.md`, `.mdx`, `.html`, `.rst`, `.adoc`, `.txt`), or to the name of a new prose file. Private repositories are not checked. GeoServer and other open source projects are allowed.
+
+Write what the product does (GIS server, hosted portal, field app) or name the open specification (GeoServices REST). Names inside code formatting, web addresses and media types pass, because those are identifiers.
+
+Mentions already in a file do not fail. They may move, and a rename keeps them, but a pull request cannot add more. Source code is out of scope here; the vendor-terms gate in `honua-release` covers it with a baseline per repository. Changelogs, `llms*.txt` and the text of bot pull requests are skipped.
+
+`vendor_names.py` holds digests, so this repository does not print the names. Print one to add with:
+
+```sh
+python3 -I repo-hygiene/vendor_names.py digest "<name>"
+```
+
+A repository that has to document a source format can list a file or a directory ending in `/`, with the reason, in `.github/hygiene.json`. The list is read from the base revision:
+
+```json
+{"vendor_names": {"docs/source-formats/": "Documents the input format the importer reads"}}
+```
+
+Run it locally from the target repository:
+
+```sh
+python3 -I /path/to/shared/repo-hygiene/vendor_names.py check --base origin/trunk
+```
+
 ## Runner environment
 
 The reusable workflow uses `HONUA_LIGHT_RUNNER` for same-repository pull requests and falls back to `ubuntu-latest` for forks or an unset variable. Its first step exports `TMPDIR`, `TEMP` and `TMP` from the current job’s `RUNNER_TEMP`; this prevents persistent runners from inheriting a deleted temporary directory from an earlier job.

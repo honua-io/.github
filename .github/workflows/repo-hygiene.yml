@@ -61,3 +61,13 @@ jobs:
         run: >-
           python3 -I .repo-hygiene-tool/repo-hygiene/bundle.py check
           --event "$GITHUB_EVENT_PATH"
+      - name: Keep commercial vendor names out of public prose
+        if: ${{ !cancelled() && !github.event.repository.private }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_ASKPASS: ${{ github.workspace }}/.repo-hygiene-tool/repo-hygiene/git-credentials.sh
+          GIT_TERMINAL_PROMPT: "0"
+        run: >-
+          python3 -I .repo-hygiene-tool/repo-hygiene/vendor_names.py check
+          --repo "$RUNNER_TEMP/repo-hygiene-candidate.git"
+          --base FETCH_HEAD^1 --head FETCH_HEAD --event "$GITHUB_EVENT_PATH"
